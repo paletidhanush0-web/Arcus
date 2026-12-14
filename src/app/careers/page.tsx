@@ -64,14 +64,18 @@ export default function Careers() {
   // Initialize Lenis, GSAP
   useEffect(() => {
     let lenis: any;
+    let lenisRafId: number | null = null;
+    let isDisposed = false;
     import("lenis").then(({ default: Lenis }) => {
+      if (isDisposed) return;
       const isMobile = window.innerWidth <= 768;
       lenis = new Lenis({ smoothTouch: false, touchMultiplier: isMobile ? 0 : 2 } as any);
       function rafLenis(t: number) {
+        if (isDisposed) return;
         lenis.raf(t);
-        requestAnimationFrame(rafLenis);
+        lenisRafId = requestAnimationFrame(rafLenis);
       }
-      requestAnimationFrame(rafLenis);
+      lenisRafId = requestAnimationFrame(rafLenis);
     });
 
     const ctx = gsap.context(() => {
@@ -114,6 +118,8 @@ export default function Careers() {
     document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 
     return () => {
+      isDisposed = true;
+      if (lenisRafId !== null) cancelAnimationFrame(lenisRafId);
       if (lenis) lenis.destroy();
       ctx.revert();
       io.disconnect();
@@ -124,11 +130,17 @@ export default function Careers() {
   useEffect(() => {
     if (!canvasRef.current) return;
 
-    const renderer = new THREE.WebGLRenderer({
-      canvas: canvasRef.current,
-      antialias: true,
-      alpha: true,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas: canvasRef.current,
+        antialias: true,
+        alpha: true,
+      });
+    } catch (err) {
+      console.warn("WebGL unavailable, skipping 3D background:", err);
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
 

@@ -58,14 +58,18 @@ export default function Home() {
   useEffect(() => {
     // ─── LENIS SMOOTH SCROLL ───
     let lenis: any;
+    let lenisRafId: number | null = null;
+    let isDisposed = false;
     import("lenis").then(({ default: Lenis }) => {
+      if (isDisposed) return;
       const isMobile = window.innerWidth <= 768;
       lenis = new Lenis({ smoothTouch: false, touchMultiplier: isMobile ? 0 : 2 } as any);
       function rafLenis(t: number) {
+        if (isDisposed) return;
         lenis.raf(t);
-        requestAnimationFrame(rafLenis);
+        lenisRafId = requestAnimationFrame(rafLenis);
       }
-      requestAnimationFrame(rafLenis);
+      lenisRafId = requestAnimationFrame(rafLenis);
     });
 
     // ─── SWIPER CAROUSEL ───
@@ -131,18 +135,6 @@ export default function Home() {
           scrollTrigger: { trigger: card, start: "top 88%", once: true },
         });
       });
-
-      // Portfolio cards staggers
-      gsap.utils.toArray(".portfolio-card").forEach((card: any, i: number) => {
-        gsap.to(card, {
-          opacity: 1,
-          y: 0,
-          duration: 0.8,
-          delay: i * 0.1,
-          ease: "power2.out",
-          scrollTrigger: { trigger: card, start: "top 88%", once: true },
-        });
-      });
     });
 
     // ─── INTERSECTION OBSERVER FOR REVEALS ───
@@ -160,20 +152,23 @@ export default function Home() {
     document.querySelectorAll(".reveal, .reveal-left, .reveal-right").forEach((el) => io.observe(el));
 
     // ─── COUNTERS OBSERVER ───
+    const countRafIds: number[] = [];
     const animateCount = (el: HTMLElement) => {
       const targetAttr = el.getAttribute("data-count");
       if (!targetAttr) return;
-      const target = parseInt(targetAttr);
+      const target = parseInt(targetAttr, 10);
       const suffix = target >= 10 ? "+" : "";
       let start = 0;
       const step = () => {
+        if (isDisposed) return;
         start += Math.ceil(target / 60);
         if (start >= target) {
           el.textContent = target + suffix;
           return;
         }
         el.textContent = start + suffix;
-        requestAnimationFrame(step);
+        const id = requestAnimationFrame(step);
+        countRafIds.push(id);
       };
       step();
     };
@@ -213,6 +208,9 @@ export default function Home() {
     window.addEventListener("scroll", handleNavScroll, { passive: true });
 
     return () => {
+      isDisposed = true;
+      if (lenisRafId !== null) cancelAnimationFrame(lenisRafId);
+      countRafIds.forEach((id) => cancelAnimationFrame(id));
       if (lenis) lenis.destroy();
       swiper.destroy();
       ctx.revert();
@@ -222,18 +220,61 @@ export default function Home() {
     };
   }, []);
 
+  // Re-animate portfolio cards whenever filterCategory changes so newly shown cards don't remain at opacity: 0
+  const hasFilteredRef = useRef(false);
+  useEffect(() => {
+    const isRefilter = hasFilteredRef.current;
+    hasFilteredRef.current = true;
+
+    const ctx = gsap.context(() => {
+      gsap.utils.toArray(".portfolio-card").forEach((card: any, i: number) => {
+        if (isRefilter) {
+          gsap.fromTo(
+            card,
+            { opacity: 0, y: 24 },
+            { opacity: 1, y: 0, duration: 0.45, delay: i * 0.08, ease: "power2.out", overwrite: true }
+          );
+        } else {
+          gsap.to(card, {
+            opacity: 1,
+            y: 0,
+            duration: 0.8,
+            delay: i * 0.1,
+            ease: "power2.out",
+            scrollTrigger: { trigger: card, start: "top 88%", once: true },
+          });
+        }
+      });
+    });
+
+    return () => ctx.revert();
+  }, [filterCategory]);
+
   // Three.js Background & About canvasses implementation
   useEffect(() => {
     if (!mainCanvasRef.current || !aboutCanvasRef.current) return;
 
     const isMobile = window.innerWidth <= 768;
 
+    let mainRenderer: THREE.WebGLRenderer;
+    let aboutRenderer: THREE.WebGLRenderer;
+    try {
+      mainRenderer = new THREE.WebGLRenderer({
+        canvas: mainCanvasRef.current,
+        antialias: true,
+        alpha: true,
+      });
+      aboutRenderer = new THREE.WebGLRenderer({
+        canvas: aboutCanvasRef.current,
+        antialias: true,
+        alpha: true,
+      });
+    } catch (err) {
+      console.warn("WebGL unavailable, skipping 3D background:", err);
+      return;
+    }
+
     // ─── MAIN BACKGROUND THREE.JS SCENE ───
-    const mainRenderer = new THREE.WebGLRenderer({
-      canvas: mainCanvasRef.current,
-      antialias: true,
-      alpha: true,
-    });
     mainRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     mainRenderer.setSize(window.innerWidth, window.innerHeight);
 
@@ -355,11 +396,6 @@ export default function Home() {
     heroTl.to(mainCamera.position, { z: 1, duration: 1 }, 0);
 
     // ─── ABOUT SECTION MINI CANVAS THREE.JS SCENE ───
-    const aboutRenderer = new THREE.WebGLRenderer({
-      canvas: aboutCanvasRef.current,
-      antialias: true,
-      alpha: true,
-    });
     const aboutScene = new THREE.Scene();
     const aboutCamera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
     aboutCamera.position.z = 4;
@@ -439,6 +475,7 @@ export default function Home() {
       if (!wrap || !aboutCanvasRef.current) return;
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;
+      if (!w || !h) return;
       aboutRenderer.setSize(w, h);
       aboutCamera.aspect = w / h;
       aboutCamera.updateProjectionMatrix();
@@ -486,7 +523,7 @@ export default function Home() {
       window.removeEventListener("resize", resizeAboutCanvas);
       mainRenderer.dispose();
       aboutRenderer.dispose();
-      heroTl.scrollTrigger?.kill();
+      heroTl.kill();
     };
   }, []);
 
@@ -578,8 +615,9 @@ export default function Home() {
       .filter((l) => l !== null)
       .join("\n");
 
+    const submittedValues = { ...formValues };
     const waURL = "https://wa.me/919398874337?text=" + encodeURIComponent(waText);
-    window.open(waURL, "_blank");
+    window.open(waURL, "_blank", "noopener,noreferrer");
 
     // Reset and popup show
     setTimeout(async () => {
@@ -602,7 +640,7 @@ export default function Home() {
         await fetch("/api/contact", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(formValues),
+          body: JSON.stringify(submittedValues),
         });
       } catch (err) {
         // silent fallback
@@ -808,7 +846,7 @@ export default function Home() {
                   </svg>
                 </div>
               </div>
-              <a href="#portfolio" className="portfolio-see-all">See All</a>
+              <a href="#portfolio" className="portfolio-see-all" onClick={() => setFilterCategory("all")}>See All</a>
             </div>
           </div>
 
@@ -875,98 +913,108 @@ export default function Home() {
 
           <div className="clients-marquee-wrap" style={{ marginTop: "3rem" }}>
             <div className="clients-track" id="track1" style={{ gap: "2.5rem", alignItems: "center" }}>
-              {/* OM Natural brands set */}
+              {/* Primary Client Brands */}
+              <div className="client-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "#F59E0B" }}>
+                  <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <path d="M16 10a4 4 0 0 1-8 0" />
+                </svg>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>Flipkart Seller</span>
+              </div>
+
+              <div className="client-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
+                  <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+                  <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+                  <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+                  <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+                </svg>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>Shiprocket</span>
+              </div>
+
               <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "#10B981" }}>
                   <path d="M12 2C12 2 6 10 6 14a6 6 0 0 0 12 0c0-4-6-12-6-12z" />
                   <path d="M12 17c1.5-1.5 1.5-3.5 0-5-1.5 1.5-1.5 3.5 0 5z" fill="currentColor" opacity="0.3" />
                 </svg>
-                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>OM Natural</span>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>OM Naturals</span>
               </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
+
+              <a href="https://www.tsboattourism.org/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
-                  <path d="M12 3v18M3 12h18M12 3l9 9-9 9-9-9 9-9z" />
+                  <circle cx="12" cy="5" r="3" />
+                  <line x1="12" y1="22" x2="12" y2="8" />
+                  <path d="M5 12H2a10 10 0 0 0 20 0h-3" />
                 </svg>
-                <span>Chekka Ganuga</span>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>TS Boat Tourism</span>
               </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
+
+              <div className="client-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "#EC4899" }}>
+                  <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                </svg>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>Barcelona Salon</span>
+              </div>
+
+              <a href="https://my-hostel-web-six.vercel.app/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
-                  <circle cx="12" cy="12" r="10" />
-                  <circle cx="12" cy="12" r="4" />
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                  <polyline points="9 22 9 12 15 12 15 22" />
                 </svg>
-                <span>Wood Pressed Groundnut</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" />
-                </svg>
-                <span>Cold Pressed Coconut</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
-                  <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-                </svg>
-                <span>Traditional Sesame Oil</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
-                  <path d="M12 22C6.48 22 2 17.52 2 12S6.48 2 12 2s10 4.48 10 10-4.48 10-10 10zm-1-17.93c-3.95.49-7 3.85-7 7.93 0 4.42 3.58 8 8 8 4.08 0 7.44-3.05 7.93-7H11V4.07z" />
-                </svg>
-                <span>Pure Almond Oil</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
-                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                  <path d="M22 4L12 14.01l-3-3" />
-                </svg>
-                <span>100% Organic & Pure</span>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>MyHostel</span>
               </a>
 
               {/* Duplicate set for seamless continuous horizontal loop */}
+              <div className="client-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "#F59E0B" }}>
+                  <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <path d="M16 10a4 4 0 0 1-8 0" />
+                </svg>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>Flipkart Seller</span>
+              </div>
+
+              <div className="client-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
+                  <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+                  <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+                  <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+                  <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+                </svg>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>Shiprocket</span>
+              </div>
+
               <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "#10B981" }}>
                   <path d="M12 2C12 2 6 10 6 14a6 6 0 0 0 12 0c0-4-6-12-6-12z" />
                   <path d="M12 17c1.5-1.5 1.5-3.5 0-5-1.5 1.5-1.5 3.5 0 5z" fill="currentColor" opacity="0.3" />
                 </svg>
-                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>OM Natural</span>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>OM Naturals</span>
               </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
+
+              <a href="https://www.tsboattourism.org/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
-                  <path d="M12 3v18M3 12h18M12 3l9 9-9 9-9-9 9-9z" />
+                  <circle cx="12" cy="5" r="3" />
+                  <line x1="12" y1="22" x2="12" y2="8" />
+                  <path d="M5 12H2a10 10 0 0 0 20 0h-3" />
                 </svg>
-                <span>Chekka Ganuga</span>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>TS Boat Tourism</span>
               </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
+
+              <div className="client-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "#EC4899" }}>
+                  <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                </svg>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>Barcelona Salon</span>
+              </div>
+
+              <a href="https://my-hostel-web-six.vercel.app/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
-                  <circle cx="12" cy="12" r="10" />
-                  <circle cx="12" cy="12" r="4" />
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                  <polyline points="9 22 9 12 15 12 15 22" />
                 </svg>
-                <span>Wood Pressed Groundnut</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" />
-                </svg>
-                <span>Cold Pressed Coconut</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
-                  <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-                </svg>
-                <span>Traditional Sesame Oil</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-secondary)" }}>
-                  <path d="M12 22C6.48 22 2 17.52 2 12S6.48 2 12 2s10 4.48 10 10-4.48 10-10 10zm-1-17.93c-3.95.49-7 3.85-7 7.93 0 4.42 3.58 8 8 8 4.08 0 7.44-3.05 7.93-7H11V4.07z" />
-                </svg>
-                <span>Pure Almond Oil</span>
-              </a>
-              <a href="https://www.om-naturals.com/" target="_blank" rel="noopener noreferrer" className="client-chip" style={{ textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: "20px", height: "20px", color: "var(--color-accent)" }}>
-                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                  <path d="M22 4L12 14.01l-3-3" />
-                </svg>
-                <span>100% Organic & Pure</span>
+                <span style={{ fontWeight: 800, color: "var(--color-primary)" }}>MyHostel</span>
               </a>
             </div>
           </div>

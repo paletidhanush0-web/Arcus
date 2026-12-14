@@ -2450,3 +2450,63 @@ padding: 1rem !important;
 font-size: 0.7rem !important;
   }
 }
+
+/* ── ARCUS AI HUB & GEMINI WIDGET STYLES ── */
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes arcusGlowPulse {
+  0%, 100% {
+    box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.7), 0 0 15px rgba(212, 168, 83, 0.25);
+  }
+  50% {
+    box-shadow: 0 10px 35px -5px rgba(0, 0, 0, 0.8), 0 0 25px rgba(212, 168, 83, 0.55);
+  }
+}
+
+@keyframes dotPulseAnim {
+  0%, 100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+.arcus-ai-trigger-btn {
+  animation: arcusGlowPulse 3s infinite ease-in-out;
+}
+
+.arcus-ai-trigger-btn:hover {
+  transform: translateY(-3px) scale(1.03);
+  border-color: rgba(212, 168, 83, 0.8) !important;
+}
+
+.dot-pulse {
+  animation: dotPulseAnim 1.2s infinite ease-in-out;
+}
+
+@media (max-width: 640px) {
+  .arcus-ai-trigger-container {
+    bottom: 20px !important;
+    right: 16px !important;
+  }
+  .arcus-ai-modal {
+    bottom: 75px !important;
+    right: 12px !important;
+    left: 12px !important;
+    width: auto !important;
+    height: 540px !important;
+  }
+}
+
